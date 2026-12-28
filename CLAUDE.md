@@ -1,9 +1,35 @@
 # BarkTracker: notes for Claude
 
-A Raspberry Pi bark logger: FastAPI + vanilla JS dashboard, YAMNet (TFLite) detection, per-dog
-identification, ordinance-based complaint reports. Repo: github.com/longblonde/Barktracker.
+A bark logger for a Raspberry Pi or a small PC (Intel N100): FastAPI + vanilla JS dashboard, sound-model
+detection (YAMNet via TFLite, fmn04/06/10 via ONNX Runtime), per-dog identification, ordinance-based
+complaint reports.
 
-## Where things stand
+## This is a fork
+
+- This repo is github.com/thetxm/Barktracker, a public fork of github.com/longblonde/Barktracker (`upstream`).
+- Branch `model-choice` adds: choosing the sound model, a second model listening along, comparing models on
+  clips and captures, and a low cut for the loudness gate. **Start with `docs/MODELS.md`**: how it works, which
+  file does what, rules to keep, how to add a model, and the plan for the next step (learning from labels).
+- `main` follows upstream. `model-files` is an unrelated branch that only holds the ONNX files
+  `scripts/download_model.sh` fetches; if a file changes, update its SHA-256 in that script.
+- Keep changes easy to offer upstream: defaults behave as before (YAMNet, low cut off), the dashboard and docs
+  stay in English, and the Raspberry Pi 4 stays supported.
+- Fork commits use the fork owner's own GitHub identity, not `longblonde`.
+- Update from upstream: `git fetch upstream && git merge upstream/main` on `main`, then merge `main` into the branch.
+
+## Devices
+
+| | Raspberry Pi 4/5 | Intel N100 (or similar small PC) |
+|---|---|---|
+| System | 64-bit Raspberry Pi OS, systemd | 64-bit Debian/Ubuntu, directly or in a Proxmox VM/LXC, systemd |
+| Suggested model | YAMNet or fmn04 (Pi 5: fmn06) | fmn06, YAMNet listening along |
+| Architecture | aarch64 | x86_64 (AVX2, no AVX-512) |
+| Watch out for | CPU time: one check at a time, 4 cores | Passing the microphone into the VM/LXC; no Pi temperature or power readings |
+
+The fork owner runs it on an Intel N100 under Proxmox. Code must run on both architectures: no compiled
+dependencies without wheels for both, and nothing that needs a GPU.
+
+## Where things stand (upstream)
 
 - `main` is v0.16.2 (v0.15.0 was the `refactor` branch; v0.16.0 `theme-liveband`; v0.16.1 sped up Dogs/dashboard on a long direction log; v0.16.2 Clips loads as you scroll; all 2026-10-30). `main` gets one squashed commit per
   release, titled `vX.Y.Z: ...`; work happens on a dev branch the owner tests on the Pi first (they
@@ -18,18 +44,19 @@ identification, ordinance-based complaint reports. Repo: github.com/longblonde/B
 
 ## Layout
 
-- `barktracker/` Python package. Key modules: `detector.py` (live detection), `refine.py` (second pass
-  over finished clips), `identify.py` (kNN dog matching, direction priors), `array.py` (direction from
+- `barktracker/` Python package. Key modules: `detector.py` (live detection), `models.py` (which sound models
+  there are, comparing them), `classifier.py` (running them), `refine.py` (second pass over finished clips), `identify.py` (kNN dog matching, direction priors), `array.py` (direction from
   two mics, live wedge scans), `ordinance.py` (rules, quiet hours incl. weekends, reports), `alerts.py`
   (alert list: clip ends, still barking, daily/weekly summaries), `themes.py` (themes + picture packs),
   `advanced.py` (Settings > Advanced: module constants that can be overridden at runtime),
   `discover.py` (unnamed-dog groups, rhythm), `web.py` (all endpoints), `settings.py` (dashboard
   overrides of config.yaml), `backup.py` (USB backup/restore).
 - `barktracker/static/`: `core.js` (helpers, router, live band), one file per page (`dashboard.js`,
-  `clips.js`, `report.js`, `dogs.js`, `tuning.js`, `settings.js`), `main.js` starts it. No build step.
+  `clips.js`, `report.js`, `dogs.js`, `tuning.js`, `settings.js`), `models.js` (everything about sound models,
+  used by three pages), `main.js` starts it. No build step.
 - Settings saved from the dashboard live in the database (meta `app_settings`), not config.yaml.
 
-## Working rules (from the owner)
+## Working rules (from the upstream owner; in this fork the commit identity differs, see above)
 
 - Run tests before committing: `find . -name __pycache__ -prune -exec rm -rf {} +; python3 -m pytest -q -p no:cacheprovider`
   (on the Pi use the venv: `.venv/bin/python -m pytest ...`).
