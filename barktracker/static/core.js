@@ -235,6 +235,7 @@ async function pollStatus() {
 // #/              dashboard          #/clips[/id]       clips (a clip opens in place)
 // #/report        report             #/dogs             dogs
 // #/tune          tuning             #/tune/capture/id  reviewing an "I hear barking" capture
+// #/accuracy      how well it listens, from your labels
 // #/settings[/section]               #/live             full-screen live band
 const route = { name: "", arg: null, sub: null };
 const LEGACY = { overview: "", clip: "clips", array: "tune", missed: "tune/capture", ordinance: "report", system: "settings/system" };
@@ -248,7 +249,7 @@ function navigate() {
   if (route.name === "tune" && route.arg === "capture") { route.name = "capture"; route.arg = route.sub; }
   stopLoops();
   document.querySelectorAll("[data-nav]").forEach((a) => a.toggleAttribute("aria-current", false));
-  const navName = route.name === "capture" ? "tune" : route.name;
+  const navName = route.name === "capture" || route.name === "accuracy" ? "tune" : route.name;
   $(`[data-nav="${navName}"]`)?.setAttribute("aria-current", "page");
   player.pause(); resetBtn();
   document.onkeydown = null;

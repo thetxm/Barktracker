@@ -108,7 +108,8 @@ async function renderTune() {
           mode: dirOn ? (pair ? t("two microphones (direction on)") : t("stereo (direction on)")) : t("mixed to mono"),
           model: esc(modelName(MODELS.info.in_use)),
           second: MODELS.info.second ? t(", {name} listening along", { name: esc(modelName(MODELS.info.second)) }) : "",
-          lowcut: v["detection.highpass"] ? " " + t("Loudness counts sound above {hz} Hz.", { hz: Math.round(v["detection.highpass_hz"]) }) : "" })}</p></div>
+          lowcut: v["detection.highpass"] ? " " + t("Loudness counts sound above {hz} Hz.", { hz: Math.round(v["detection.highpass_hz"]) }) : "" })}
+        <a href="#/accuracy">${t("How accurate is it? From your labels")}</a></p></div>
       <div class="hear">
         <button class="btn primary big" id="hearNow">${t("I hear barking")}</button>
         <label class="small muted">${t("Save the last {select} seconds", { select: `<select id="hearSecs"><option>15</option><option selected>30</option><option>60</option></select>` })}</label>

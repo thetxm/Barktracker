@@ -691,6 +691,13 @@ def create_app(bark: BarkApp) -> FastAPI:
             raise HTTPException(400, t("unknown dog"))
 
     # ---- dogs -----------------------------------------------------------------
+    @app.get("/api/accuracy")
+    def accuracy(days: int = 0):
+        """Thresholds and dog matching judged by the barks you have labelled (see accuracy.py)."""
+        from . import accuracy as ACC
+        since = time.time() - days * 86400 if days > 0 else None
+        return ACC.build(store, bark.identifier, cfg, bark.model_id(), since)
+
     @app.get("/api/dogs")
     def dogs():
         rows = store.dogs()

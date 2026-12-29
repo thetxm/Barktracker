@@ -113,6 +113,29 @@ class DogIdentifier:
                 out.append((best if conf >= need else None, round(float(conf), 3)))
             return out
 
+    def leave_one_out(self, limit: int = 2000) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+        """How the matcher does on barks it was trained on, each judged without itself: (true label,
+        best guess, confidence) per sample (a random `limit` of them). An honest accuracy check, as the
+        stored guesses of labelled barks come from older training states. None when not trained."""
+        with self._lock:
+            if self.X is None or len(self.X) < 3:
+                return None
+            n = len(self.X)
+            S = np.random.default_rng(0).choice(n, limit, replace=False) if n > limit else np.arange(n)
+            d = self._dist(self.X[S], self.X)
+            d[np.arange(len(S)), S] = np.inf                      # not itself
+            k = min(self.k, n - 1)
+            nn = np.argsort(d, axis=1)[:, :k]
+            truth, best, conf = self.y[S].copy(), np.zeros(len(S), np.int64), np.zeros(len(S))
+            for i in range(len(S)):
+                dd = d[i, nn[i]]
+                votes: dict[int, float] = {}
+                for j, dj in zip(nn[i], dd):
+                    votes[int(self.y[j])] = votes.get(int(self.y[j]), 0.0) + 1.0 / (float(dj) + 1e-3)
+                b = max(votes, key=votes.get)
+                best[i], conf[i] = b, votes[b] / sum(votes.values()) * (0.5 if dd[0] > self.radius else 1.0)
+            return truth, best, conf
+
     def predict_one(self, feat: np.ndarray) -> tuple[int | None, float]:
         return self.predict(feat[None, :])[0]
 

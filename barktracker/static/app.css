@@ -761,3 +761,18 @@ dialog.ask::backdrop { background: rgb(0 0 0 / .45); }
 .addbark { gap: 10px; align-items: center; margin: 6px 0; }
 .addbark .btn[aria-pressed="true"] { outline: 2px solid var(--accent, #6cf); }
 .spec-wrap.adding { cursor: crosshair; outline: 2px dashed var(--accent, #6cf); }
+
+.tiles { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0; }
+.tile { display: grid; gap: 2px; min-width: 130px; padding: 10px 14px; border: 1px solid var(--rule); border-radius: var(--radius-sm); background: var(--panel); }
+.tile strong { font-size: 22px; }
+table.acc { border-collapse: collapse; margin: 8px 0 14px; font-size: 14px; }
+table.acc th, table.acc td { padding: 4px 12px 4px 0; text-align: left; font-weight: normal; white-space: nowrap; }
+table.acc thead th { color: var(--muted); font-size: 12px; }
+table.acc tr.now > * { background: var(--panel); font-weight: 600; }
+.accbar { display: inline-block; width: 90px; height: 8px; margin-right: 6px; background: var(--rule); border-radius: 4px; vertical-align: middle; overflow: hidden; }
+.accbar i { display: block; height: 100%; }
+.accbar.good i { background: var(--ok-bark, #4a4); }
+.accbar.bad i { background: var(--danger, #c55); }
+table.confusion td { text-align: center; min-width: 44px; }
+table.confusion td.diag { background: color-mix(in srgb, var(--ok-bark, #4a4) 25%, transparent); }
+table.confusion td.off { background: color-mix(in srgb, var(--danger, #c55) 25%, transparent); }
