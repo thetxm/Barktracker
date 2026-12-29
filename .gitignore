@@ -7,3 +7,7 @@ models/*.tflite
 models/*.onnx
 config.yaml
 *.egg-info/
+
+# Zugang zum Server (nie einchecken)
+.deploy/
+*.deploy.local
