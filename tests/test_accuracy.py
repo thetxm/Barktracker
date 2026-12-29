@@ -48,3 +48,44 @@ def test_accuracy_with_labels(tmp_path):
     assert sum(map(sum, m["matrix"])) == 36
     assert c.get("/api/accuracy?days=7").status_code == 200
     app.shutdown()
+
+
+def test_missed_barks_are_counted_in_checked_clips(tmp_path):
+    import wave
+    app, c = _app(tmp_path)
+    sr = 16000
+    x = np.random.default_rng(1).normal(0, 0.002, sr * 6).astype(np.float32)
+    for t0 in (1.0, 4.0):
+        n = int(0.15 * sr)
+        x[int(t0 * sr):int(t0 * sr) + n] += 0.4 * np.sin(2 * np.pi * 600 * np.arange(n) / sr)
+    path = tmp_path / "c.wav"
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr); w.writeframes((x * 32767).astype("<i2").tobytes())
+    eid = app.store.create_episode(1001.0, str(path), 1000.0, app.model_id())
+    app.store.add_bark(eid, 1001.0, 0.15, 0.6, -20.0, None)
+    app.store.finish_episode(eid, 1001.15, 1, -20.0, 0.6, 6.0)
+    other = app.store.create_episode(2001.0, str(path), 2000.0, app.model_id())
+    app.store.add_bark(other, 2001.0, 0.15, 0.6, -20.0, None)
+    app.store.finish_episode(other, 2001.15, 1, -20.0, 0.6, 6.0)
+
+    m = c.get("/api/accuracy").json()["missed"]
+    assert m["checked_clips"] == 0 and m["found_share"] is None and m["to_check"] == 2
+    assert c.get("/api/accuracy/next-clip").json()["id"] in (eid, other)
+    assert c.get(f"/api/episodes/{eid}?all_kinds=true").json()["checked"] is False
+
+    c.post(f"/api/episodes/{other}/checked", json={"checked": True})          # "nothing missed": 1 found
+    c.post(f"/api/episodes/{eid}/barks", json={"offset": 4.0})                # one found, one missed
+    m = c.get("/api/accuracy").json()["missed"]
+    assert (m["checked_clips"], m["found"], m["missed"], m["found_share"]) == (2, 2, 1, 0.667)
+    assert m["outside_share"] == 1.0 and m["to_check"] == 0                   # 4.0 s lies after the logged span
+    assert c.get("/api/accuracy/next-clip").json()["id"] is None
+    assert c.get(f"/api/episodes/{eid}?all_kinds=true").json()["checked"] is True
+    # undoing the add takes the missed bark out of the count again
+    undo = c.post(f"/api/episodes/{eid}/barks", json={"offset": 2.5}).json()["undo"]    # a second add, then undo it
+    c.post("/api/labels/restore", json=undo)
+    m = c.get("/api/accuracy").json()["missed"]
+    assert m["missed"] == 1
+    assert c.post(f"/api/episodes/{eid}/barks", json={"offset": 1.05}).status_code == 400      # a bark is already there
+    c.post(f"/api/episodes/{other}/checked", json={"checked": False})
+    assert c.get("/api/accuracy").json()["missed"]["checked_clips"] == 1
+    app.shutdown()

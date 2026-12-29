@@ -132,6 +132,23 @@ class Store:
         with self.tx() as c:
             c.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", (key, json.dumps(value)))
 
+    # -- "what did the Pi miss?" (kept in meta, so there is no schema to migrate) -------
+    def note_missed(self, bark_id: int, episode_id: int, peak_db: float, outside: bool, snapped: bool) -> None:
+        """A bark you added because the Pi missed it; adding one also counts as having checked that clip."""
+        log = self.get_meta("missed_log", [])
+        log.append({"bark": bark_id, "ep": episode_id, "peak": round(float(peak_db), 1), "outside": bool(outside),
+                    "snapped": bool(snapped)})
+        self.set_meta("missed_log", log)
+        self.set_checked(episode_id, True)
+
+    def checked_clips(self) -> set[int]:
+        return {int(i) for i in self.get_meta("checked_clips", [])}
+
+    def set_checked(self, episode_id: int, checked: bool) -> None:
+        cur = self.checked_clips()
+        (cur.add if checked else cur.discard)(int(episode_id))
+        self.set_meta("checked_clips", sorted(cur))
+
     # -- dogs ---------------------------------------------------------------
     def dogs(self) -> list[dict]:
         return self.q("SELECT * FROM dogs ORDER BY id")

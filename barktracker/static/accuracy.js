@@ -23,7 +23,7 @@ async function renderAccuracy() {
   try { [a] = await Promise.all([api(`/api/accuracy?days=${days}`), loadDogs()]); } catch (e) { view.innerHTML = `<p class="notice err">${esc(e.message)}</p>`; return; }
   if (route.name !== "accuracy") return;
   const names = Object.fromEntries(Object.values(S.dogs).map((d) => [d.id, d.name]));
-  const sw = a.sweeps, m = a.matching;
+  const sw = a.sweeps, m = a.matching, x = a.missed;
   const few = sw.barks < 20 || sw.false_alarms < 10;
   view.innerHTML = `
     <section class="dogs-head">
@@ -52,6 +52,23 @@ async function renderAccuracy() {
     </section>
 
     <section class="panel">
+      <h2>${t("Missed barks")}</h2>
+      <p class="small muted">${t("Listen to a whole clip. If a bark is missing, add it (Clips → “Add a missed bark”); if nothing is missing, press “Nothing missed”. From the clips checked this way the Pi counts how many barks it found and how many it missed.")}</p>
+      <div class="tiles">
+        <div class="tile"><span class="small muted">${t("Clips checked")}</span><strong>${x.checked_clips}</strong></div>
+        <div class="tile"><span class="small muted">${t("Barks found")}</span><strong>${x.found}</strong></div>
+        <div class="tile"><span class="small muted">${t("Barks missed")}</span><strong>${x.missed}</strong></div>
+        <div class="tile"><span class="small muted">${t("Share found")}</span><strong>${pctText(x.found_share)}</strong></div>
+      </div>
+      ${x.checked_clips < 15 ? `<p class="notice">${t("Few clips checked so far: read the share as a hint. Aim for 20 clips or more.")}</p>` : ""}
+      ${x.missed ? `<p class="small muted">${t("{pct}% of the missed barks lay outside the clip's logged span (before the first or after the last bark).", { pct: Math.round(x.outside_share * 100) })}</p>` : ""}
+      ${x.by_loudness.length ? `<table class="acc"><thead><tr><th>${t("Loudest point")}</th><th>${t("Found")}</th><th>${t("Missed")}</th><th>${t("Share missed")}</th></tr></thead><tbody>
+        ${x.by_loudness.map((b) => `<tr><th>${b.from} … ${b.to} dBFS</th><td>${b.found}</td><td>${b.missed}</td><td>${accBar(b.missed_share, "bad")} ${pctText(b.missed_share)}</td></tr>`).join("")}</tbody></table>` : ""}
+      <div class="row"><button class="btn primary" id="nextCheck" ${x.to_check ? "" : "disabled"}>${t("Check a random clip")}</button>
+        <span class="small muted">${t("{n} clips with audio not checked yet.", { n: x.to_check })}</span></div>
+    </section>
+
+    <section class="panel">
       <h2>${t("Telling dogs apart")}</h2>
       ${!m.ready ? `<p class="small muted">${t("Not trained yet: it needs at least {n} labelled barks for a dog (or for “Not a bark”).", { n: m.need || 3 })}</p>` : `
         <p class="small muted">${t("Each of the {n} labelled barks was matched again without itself, as if it were new. Settings now: dogs {a}%, “Not a bark” {b}%.", { n: m.samples, a: Math.round(m.min_conf * 100), b: Math.round(m.min_conf_not_bark * 100) })}</p>
@@ -73,6 +90,9 @@ async function renderAccuracy() {
           ${m.classes.map((c, i) => `<tr><th>${esc(accName(c, names))}</th>${m.matrix[i].map((n, j) => `<td class="${j === i ? "diag" : n ? "off" : ""}">${n || ""}</td>`).join("")}</tr>`).join("")}
         </tbody></table>`}
     </section>`;
+  $("#nextCheck").onclick = async () => {
+    try { const r = await api("/api/accuracy/next-clip"); if (r.id) location.hash = `#/clips/${r.id}`; else toast(t("Every clip with audio is checked")); } catch (e) { toast(e.message); }
+  };
   $("#accDays").onchange = (ev) => { S.accDays = Number(ev.target.value); renderAccuracy(); };
 }
 

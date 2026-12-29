@@ -1,0 +1,22 @@
+{
+ "You listened to the whole clip and no bark is missing. Such clips are what the missed-bark count on the Accuracy page is based on.": "Du hast den ganzen Clip angehört und es fehlt kein Bellen. Auf solchen Clips beruht die Zählung verpasster Bellen auf der Seite Genauigkeit.",
+ "✓ Nothing missed": "✓ Nichts verpasst",
+ "Nothing missed": "Nichts verpasst",
+ "Marked as completely checked": "Als vollständig geprüft markiert",
+ "Check taken back": "Prüfung zurückgenommen",
+ "Missed barks": "Verpasste Bellen",
+ "Listen to a whole clip. If a bark is missing, add it (Clips → “Add a missed bark”); if nothing is missing, press “Nothing missed”. From the clips checked this way the Pi counts how many barks it found and how many it missed.": "Höre einen ganzen Clip an. Fehlt ein Bellen, füge es hinzu (Clips → „Verpasstes Bellen hinzufügen“); fehlt nichts, drücke „Nichts verpasst“. Aus den so geprüften Clips zählt der Pi, wie viele Bellen er gefunden und wie viele er verpasst hat.",
+ "Clips checked": "Geprüfte Clips",
+ "Barks found": "Gefundene Bellen",
+ "Barks missed": "Verpasste Bellen",
+ "Share found": "Anteil gefunden",
+ "Few clips checked so far: read the share as a hint. Aim for 20 clips or more.": "Bisher wenige Clips geprüft: den Anteil nur als Hinweis lesen. Ziel sind 20 Clips oder mehr.",
+ "{pct}% of the missed barks lay outside the clip's logged span (before the first or after the last bark).": "{pct} % der verpassten Bellen lagen außerhalb des protokollierten Bereichs des Clips (vor dem ersten oder nach dem letzten Bellen).",
+ "Loudest point": "Lautester Punkt",
+ "Missed": "Verpasst",
+ "Share missed": "Anteil verpasst",
+ "Check a random clip": "Zufälligen Clip prüfen",
+ "{n} clips with audio not checked yet.": "{n} Clips mit Ton noch nicht geprüft.",
+ "Every clip with audio is checked": "Alle Clips mit Ton sind geprüft",
+ "There is already a bark here": "Hier ist schon ein Bellen"
+}

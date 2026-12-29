@@ -479,12 +479,16 @@ class BarkApp:
             on = max(0, F.frame_to_sample(a["onset"]))
             end = min(len(x), max(on + int(0.08 * F.SR), min(F.frame_to_sample(a["end"]) + F.HOP, on + F.SR)))
             peak = a["peak_db"]
+        if any(abs(b["ts"] - (clip_start + on / F.SR)) < 0.12 for b in self.store.barks_for(episode_id)):
+            raise ValueError("There is already a bark here")
         seg = x[max(0, on - int(0.03 * F.SR)):max(end, on + int(0.2 * F.SR))]
         feats = F.bark_features(seg) if len(seg) >= F.N_FFT else None
         thr = self.cfg.detection.threshold_for(self.model_id())
+        was_inside = ep["start_ts"] - 0.2 <= clip_start + on / F.SR <= (ep["end_ts"] or ep["start_ts"]) + 0.2
         bid = self.store.add_bark(episode_id, clip_start + on / F.SR, (end - on) / F.SR, thr,
                                   F.dbfs(x[on:max(end, on + 1)]), feats)
         self.store.label_barks([bid], UNKNOWN)
+        self.store.note_missed(bid, episode_id, F.dbfs(x[on:max(end, on + 1)]), not was_inside, bool(near))
         rows = self.store.barks_for(episode_id)
         counted = [r for r in rows if r["dog_id"] != NOT_BARK] or rows
         self.store.update_episode_span(episode_id, min(r["ts"] for r in counted),

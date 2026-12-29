@@ -501,7 +501,7 @@ def create_app(bark: BarkApp) -> FastAPI:
                 k = str(b["pred_dog_id"])
                 match[k] = min(match.get(k, 1.0), b["pred_conf"])
         bs = sorted(x["bearing"] for x in barks if x["bearing"] is not None)
-        return {**ep_view(e, s), "marked": mk, "labelled": lab, "tag": review_tag(e, mk, s, match),
+        return {**ep_view(e, s), "checked": eid in store.checked_clips(), "marked": mk, "labelled": lab, "tag": review_tag(e, mk, s, match),
                 "bearing": bs[len(bs) // 2] if bs else None, "bearings": len(bs),
                 "barks": barks, "sound": V.episode_sound(store, eid),
                 "position": {"index": pos["i"] or 0, "of": pos["n"] or 0},
@@ -697,6 +697,22 @@ def create_app(bark: BarkApp) -> FastAPI:
         from . import accuracy as ACC
         since = time.time() - days * 86400 if days > 0 else None
         return ACC.build(store, bark.identifier, cfg, bark.model_id(), since)
+
+    @app.post("/api/episodes/{eid}/checked")
+    def mark_checked(eid: int, body: dict = Body(...)):
+        """"Nothing missed in this clip" (or take it back): checked clips are what the missed-bark count is based on."""
+        get_ep(eid)
+        store.set_checked(eid, bool(body.get("checked", True)))
+        return {"checked": eid in store.checked_clips()}
+
+    @app.get("/api/accuracy/next-clip")
+    def next_clip_to_check():
+        """A random clip with audio that you have not checked yet."""
+        import random
+        done = store.checked_clips()
+        ids = [r["id"] for r in store.q("SELECT id FROM episodes WHERE false_positive=0 AND clip_seconds IS NOT NULL AND clip_path IS NOT NULL")
+               if r["id"] not in done and Path(store.q1("SELECT clip_path p FROM episodes WHERE id=?", (r["id"],))["p"]).exists()]
+        return {"id": random.choice(ids) if ids else None, "left": len(ids)}
 
     @app.get("/api/dogs")
     def dogs():
