@@ -18,7 +18,7 @@ async function renderSettings() {
     <div class="row cards-ctl"><button type="button" class="linkish small" id="openAll">${t("Open all")}</button><button type="button" class="linkish small" id="closeAll">${t("Close all")}</button></div>
     <div class="cards">
       ${card("lang", t("Language"), `<div id="sec-lang" class="solo"></div>`)}
-      ${card("mic", t("Microphone and detection"), `<div id="sec-mic" class="solo"></div>`)}
+      ${card("mic", t("Microphone and detection"), `<div id="sec-mic" class="solo"></div><div id="sec-learn" class="solo"></div>`)}
       ${card("storage", t("Storage and backup"), `<div id="sec-storage"></div><div id="sec-backup"></div>`)}
       ${card("alerts", t("Alerts"), `<div id="sec-alerts" class="solo"></div>`)}
       ${card("theme", t("Theme"), `<div id="sec-theme" class="solo"></div>`)}
@@ -26,7 +26,7 @@ async function renderSettings() {
       ${card("advanced", t("Advanced (debug)"), `<div id="sec-advanced" class="solo"></div>`)}
     </div>
     <footer class="version">BarkTracker ${esc(st.build.version)}${st.build.commit ? (st.build.commit_date ? t(", build {commit} from {date}", { commit: esc(st.build.commit), date: esc(st.build.commit_date) }) : t(", build {commit}", { commit: esc(st.build.commit) })) : ""}</footer>`;
-  drawLang(st); drawMic(st); drawStorage(st); drawBackup(); drawAlerts(); drawTheme(); drawSystem(); drawAdvanced();
+  drawLang(st); drawMic(st); drawLearn(); drawStorage(st); drawBackup(); drawAlerts(); drawTheme(); drawSystem(); drawAdvanced();
   sumLang(st); sumMic(st); sumStorage(st);
   view.querySelectorAll("details.card").forEach((d) => d.addEventListener("toggle", () => {
     if (d.open) history.replaceState(null, "", `#/settings/${d.dataset.card}`);
@@ -138,7 +138,7 @@ function drawMic(st) {
     try {
       const st2 = await saveApp(vals, m === "mono" ? t("Saved") : t("Saved: direction is on; see Detection and tuning"));
       sumMic({ ...st, values: st2.values }); if (S.media) drawPictures(S.media);
-      await offerRescan(before);
+      await offerRescan(before); drawLearn();
     }
     catch (e) { toast(e.message); }
   };

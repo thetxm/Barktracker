@@ -46,6 +46,12 @@ class DetectionConfig:
 
 
 @dataclass
+class LearnConfig:
+    apply: str = "manual"                # the stage learned from your labels: "manual" or "daily"
+    max_lost: int = 5                    # ...set strictly enough to lose at most 2, 5 or 10 of 100 barks
+
+
+@dataclass
 class ClipConfig:
     preroll: float = 2.0
     postroll: float = 2.0
@@ -127,6 +133,7 @@ class Config:
     detection: DetectionConfig = field(default_factory=DetectionConfig)
     clips: ClipConfig = field(default_factory=ClipConfig)
     identify: IdentifyConfig = field(default_factory=IdentifyConfig)
+    learn: LearnConfig = field(default_factory=LearnConfig)
     web: WebConfig = field(default_factory=WebConfig)
     notify: NotifyConfig = field(default_factory=NotifyConfig)
     ui: UiConfig = field(default_factory=UiConfig)

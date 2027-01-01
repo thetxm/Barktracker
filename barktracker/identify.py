@@ -10,6 +10,7 @@ import threading
 
 import numpy as np
 
+from . import learn
 from .storage import NOT_BARK, Store
 
 log = logging.getLogger(__name__)
@@ -190,6 +191,7 @@ def retrain_and_repredict(store: Store, ident: DogIdentifier, use_direction: boo
         priors = direction_priors(store, ids) if use_direction else None
         preds = ident.predict(F, priors)
         store.set_predictions([(p, c if p is not None else None, i) for i, (p, c) in zip(ids, preds)])
+        learn.keep_verdicts(store)              # what the learned stage set aside stays set aside
         # episodes whose barks all became not-a-bark get flagged (and vice versa)
         eps = {r["episode_id"] for r in store.q(
             "SELECT DISTINCT episode_id FROM barks WHERE label_dog_id IS NULL")}

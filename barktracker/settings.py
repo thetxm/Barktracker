@@ -53,6 +53,8 @@ SPECS = {s.key: s for s in [
     Spec("identify.min_confidence_not_bark", "float", 0.3, 0.95),
     Spec("identify.min_labels_per_dog", "int", 1, 100),
     Spec("identify.use_direction", "bool"),
+    Spec("learn.apply", "schedule"),
+    Spec("learn.max_lost", "int", 2, 10),
     Spec("audio.device", "device"),
     Spec("backup.path", "path"),
     Spec("backup.enabled", "bool"),
@@ -108,6 +110,10 @@ def coerce(key: str, value):
         if v not in models.CHOICES or key == "detection.second_model" and v == "auto":
             raise ValueError(t("There's no sound model called {name}", name=v) if v else t("There's no sound model called that"))
         return v
+    if s.kind == "schedule":
+        if value not in ("manual", "daily"):
+            raise ValueError(t("{key} can't be changed here", key=key))
+        return value
     if s.kind == "device":
         v = str(value or "").strip()
         return v or "auto"

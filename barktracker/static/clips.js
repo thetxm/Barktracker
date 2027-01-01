@@ -324,7 +324,7 @@ async function clipDetail(box, id, row) {
       const k = b.dog_id === NOT_BARK ? null : b.dog_id == null ? "u" : String(b.dog_id);
       const color = b.dog_id === NOT_BARK ? "var(--danger)" : dogColor(k);
       const who = b.dog_id === NOT_BARK ? t("Not a bark") : b.unknown ? t("Unknown dog") : dogName(k);
-      const how = b.unknown ? t("marked by you") : b.label_dog_id != null ? t("labelled by you") : b.pred_dog_id != null ? t("guessed, {pct}% sure", { pct: Math.round((b.pred_conf || 0) * 100) }) : t("not identified yet");
+      const how = b.stage ? t("set aside by what was learned from your labels") : b.unknown ? t("marked by you") : b.label_dog_id != null ? t("labelled by you") : b.pred_dog_id != null ? t("guessed, {pct}% sure", { pct: Math.round((b.pred_conf || 0) * 100) }) : t("not identified yet");
       const sec = fmtDec(b.offset);
       const tip = b.bearing != null ? t("{who} ({how}) at {sec} s, from about {deg}°", { who: esc(who), how, sec, deg: Math.round(b.bearing) }) : t("{who} ({how}) at {sec} s", { who: esc(who), how, sec });
       return `<button class="mark-bark${b.unknown ? " unknown" : ""}" data-b="${b.id}" aria-pressed="${sel.has(b.id)}" style="--c:${color};left:${(b.offset / clipLen) * 100}%;width:${Math.max(0.5, (b.duration / clipLen) * 100)}%" title="${tip}" aria-label="${t("Bark at {sec} seconds: {who}, {how}", { sec, who: esc(who), how })}"></button>`;

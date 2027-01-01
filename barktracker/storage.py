@@ -59,6 +59,15 @@ CREATE TABLE IF NOT EXISTS barks (
 );
 CREATE INDEX IF NOT EXISTS ix_barks_episode ON barks(episode_id);
 CREATE INDEX IF NOT EXISTS ix_barks_ts ON barks(ts);
+-- what learn.py knows about a bark: the model's view of it, and whether the learned stage set it aside
+CREATE TABLE IF NOT EXISTS stage_barks (
+    bark_id INTEGER NOT NULL,
+    model TEXT NOT NULL,
+    feats BLOB NOT NULL,
+    p REAL,
+    verdict INTEGER,
+    PRIMARY KEY (bark_id, model)
+);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 """
 

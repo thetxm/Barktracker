@@ -50,6 +50,21 @@ and every comparison shows on which side of its own line a score lands.
 What the comparison can't show: sounds that never triggered anything weren't recorded. Let a second model
 listen along, or press **I hear barking**.
 
+## Judging the models on your own clips
+
+`scripts/evaluate.py` runs on a PC and shows which model does best on the barks you labelled, alone and as a
+second opinion on another one. It only reads from your BarkTracker.
+
+```bash
+pip install numpy onnxruntime
+python scripts/evaluate.py download http://your-barktracker:8080 --user NAME   # asks for the password
+python scripts/evaluate.py score
+```
+
+The last table tries a learned stage on your labels (see *Next step* below), tested on days it didn't train on.
+Only clips you checked count, and you need both barks and "Not a bark" examples. The downloads go to
+`data/eval/`, which is not in git: they are your recordings and your database, so don't publish them.
+
 ## Installing or updating
 
 `./scripts/install.sh` installs the runtimes and downloads all models; it can be run again after an
@@ -92,6 +107,7 @@ the chosen model was set in `config.yaml`, set `detection.mode` back to `auto` f
 | `barktracker/tuning.py` | Captures. `scored_by(c, model, row_model)` picks a model's scores for a sound |
 | `barktracker/web.py` | `/api/models`, `/api/models/rescan`, `/api/episodes/{id}/compare`, `/api/missed/{id}/compare` |
 | `barktracker/static/models.js` | All of the model UI: settings fields, the rescan question, clip comparison, tally |
+| `barktracker/learn.py`, `static/learn.js` | Learning from your labels (below) and its part of Settings |
 | `scripts/convert_fmn.py` | Rebuilds the ONNX files from EfficientSED's checkpoints (needs PyTorch) |
 | `tests/test_models.py` | Tests with stand-in models; the real ones are tested when their files are there |
 
@@ -139,22 +155,24 @@ the chosen model was set in `config.yaml`, set `detection.mode` back to `auto` f
 **Tried and left out:** EfficientAT mn10 saturates on short windows (it reports nearly every class at 100%,
 even for silence); mn04 and CED-tiny were only a little better than YAMNet (58 to 65% in the test above).
 
-## Next step: learning from your labels (not built yet)
+## Learning from your labels (`learn.py`)
 
-A small extra stage on top of a frozen model can learn from clips marked as barking or "Not a bark". Tried on
-the ESC-50 mixture with logistic regression on fmn06's features, 10 dog clips and 100 others for training:
-75% to 85% of the hard barks at 0.3% false alarms, but only 91% to 93% at 1%. So it mainly buys fewer false
-alarms. What it would take:
+A logistic regression on what an fmn model hears (highest and average log-odds of its 447 classes, over the
+frames that give the score) learns from the clips you labelled which logged barks were false alarms.
 
-- **Features:** the ONNX files only return class scores. Export the layer before the last one as a second
-  output (mean and maximum over the frames of a sound) with `scripts/convert_fmn.py`, and publish new files.
-- **Training data:** the stored bark features (`barks.features`) are for telling dogs apart and don't fit; the
-  audio is needed. Retention deletes clips (60 days by default), so labelled clips must be kept or their
-  model features stored when they are labelled.
-- **Score:** adding half the new stage's log-odds to the model's own worked better than replacing it,
-  especially with few examples.
-- **Safety:** hold back part of the clips (split by day, not by bark), switch the stage on only if it is better
-  there, and make it easy to switch off.
+- **Veto only.** It marks a logged bark "Not a bark" (`pred_dog_id = 0`) and never adds one: it has only seen
+  sounds the model already took for barking. Your labels always win; labelling a bark releases it for good.
+- **Applied by hand or at most once a day**, never live or after a clip, and only to unchecked clips. Each
+  bark is judged once, so learning again doesn't rewrite the past. "Take back" restores everything.
+- **Gate.** Tested by leaving whole days out. Applying needs 30 barks and 30 non-barks from 5 days, and at
+  least 25% of the false alarms caught at the chosen strictness (2, 5 or 10% of real barks lost).
+- **Data.** Features are kept in `stage_barks` (1.8 KB per bark), computed hourly and before old audio is
+  deleted. The learned stage is in the database (meta `stage`), so backups have it. Download and upload
+  use a JSON file of weights; an uploaded one is judged on the labels of the BarkTracker it lands on.
+
+No new model files, no new dependencies. Tried on one yard (4 days, 560 barks, 160 non-barks): on days left
+out it caught 18, 29 and 44% of the false alarms while losing 2, 5 and 10% of the barks. With single clips
+left out it did far better, so more days of labels should help.
 
 ## Known limits
 

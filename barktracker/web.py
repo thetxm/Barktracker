@@ -31,6 +31,7 @@ from . import sysinfo as SI
 from . import themes as TH
 from . import features as F
 from . import i18n
+from . import learn as LE
 from .i18n import t
 from . import models as MO
 from . import ordinance as O
@@ -474,7 +475,9 @@ def create_app(bark: BarkApp) -> FastAPI:
         cs = e["clip_start_ts"] or e["start_ts"]
         from .array import nearest_dirs
         dirs = nearest_dirs(store, [b["ts"] for b in barks])
+        aside = LE.set_aside(store)
         for b in barks:
+            b["stage"] = b["id"] in aside            # "Not a bark" by what was learned from your labels
             b["offset"] = round(b["ts"] - cs, 3)
             dr = dirs.get(b["ts"])
             b["bearing"] = dr["bearing"] if dr and dr["valid"] else None
@@ -594,6 +597,7 @@ def create_app(bark: BarkApp) -> FastAPI:
         get_ep(eid)
         _check_dog(body.dog_id)
         before = store.label_snapshot([b["id"] for b in store.barks_for(eid)])
+        LE.release(store, [b["id"] for b in store.barks_for(eid)])
         store.label_episode(eid, body.dog_id)
         if body.dog_id is None:
             store.refresh_episode_flags(eid)
@@ -616,6 +620,7 @@ def create_app(bark: BarkApp) -> FastAPI:
     def label_barks(body: BarkLabelIn):
         _check_dog(body.dog_id)
         before = store.label_snapshot(body.bark_ids)
+        LE.release(store, body.bark_ids)
         store.label_barks(body.bark_ids, body.dog_id)
         eps = {r["episode_id"] for r in store.q(
             f"SELECT DISTINCT episode_id FROM barks WHERE id IN ({','.join('?' * len(body.bark_ids))})",
@@ -957,6 +962,65 @@ def create_app(bark: BarkApp) -> FastAPI:
                         e["reviewed"], e["note"] or ""])
         return Response(buf.getvalue(), media_type="text/csv",
                         headers={"Content-Disposition": "attachment; filename=barktracker.csv"})
+
+    # ---- learning from your labels --------------------------------------------
+    @app.get("/api/learn")
+    def learn_status():
+        stage, model = bark.stage(), bark.model_id()
+        base = stage["base"] if stage else model
+        n = store.q1("SELECT COALESCE(SUM(b.label_dog_id != 0),0) barks, COALESCE(SUM(b.label_dog_id = 0),0) non_barks,"
+                     " COUNT(DISTINCT date(b.ts,'unixepoch','localtime')) days FROM barks b JOIN stage_barks s"
+                     " ON s.bark_id=b.id AND s.model=? WHERE b.label_dog_id IS NOT NULL", (model,))
+        return {"model": model, "usable": model in MO.FRAME_MODELS, "base": base, "labels": n,
+                "busy": bark.learn_busy, "error": bark.learn_error, "last": bark.learn_result,
+                "stage": LE.public(stage), "problem": LE.problem(stage, cfg.learn.max_lost),
+                "apply": cfg.learn.apply, "max_lost": cfg.learn.max_lost, "set_aside": len(LE.set_aside(store))}
+
+    def _start(task: str):
+        if not bark.start_learning(task):
+            raise HTTPException(409, t("Still busy, try again in a moment"))
+        return {"started": task}
+
+    @app.post("/api/learn")
+    def learn_now():
+        return _start("learn")
+
+    @app.post("/api/learn/apply")
+    def learn_apply():
+        why = LE.problem(bark.stage(), cfg.learn.max_lost)
+        if why:
+            raise HTTPException(409, why)
+        return _start("apply")
+
+    @app.post("/api/learn/undo")
+    def learn_undo():
+        bark.update_settings({"learn.apply": "manual"})        # or tonight would set them aside again
+        n = LE.take_back(store)
+        bark.retrain()
+        bark.learn_result = None
+        return {"restored": n}
+
+    @app.get("/api/learn/file")
+    def learn_download():
+        stage = LE.load(store)
+        if not stage:
+            raise HTTPException(404, t("Nothing learned yet"))
+        name = f"barktracker-learned-{stage['base']}-{datetime.now().strftime('%Y%m%d')}.json"
+        return Response(LE.file_bytes(stage), media_type="application/json",
+                        headers={"Content-Disposition": f"attachment; filename={name}"})
+
+    @app.put("/api/learn/file")
+    def learn_upload(data: dict = Body(...)):
+        try:
+            LE.upload(store, data, MO.FRAME_MODELS)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return learn_status()
+
+    @app.delete("/api/learn/file")
+    def learn_delete():
+        LE.save(store, None)                    # what it already set aside stays; "undo" restores that
+        return learn_status()
 
     # ---- app settings ---------------------------------------------------------
     @app.get("/api/settings")

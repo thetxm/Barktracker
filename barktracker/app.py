@@ -16,6 +16,7 @@ from .detector import BarkDetector, run_source
 from .i18n import t
 from .identify import DogIdentifier, retrain_and_repredict
 from . import backup as backup_mod
+from . import learn
 from . import models
 from . import settings as settings_mod
 from .storage import Store
@@ -48,6 +49,10 @@ class BarkApp:
         models.ensure_schema(self.store)
         self.models = models.Pool(cfg)           # for reviewing and comparing, apart from the live detector
         self._tune_lock = threading.Lock()
+        self._learn_lock = threading.Lock()      # features, learning and applying, one at a time
+        self.learn_busy: str | None = None       # what "Learn from my labels" is doing right now
+        self.learn_error: str | None = None
+        self.learn_result: dict | None = None    # of the last "apply"
         self.restart_pending = False
         self.recover()
         from . import clockfix
@@ -186,6 +191,77 @@ class BarkApp:
                     c.setdefault("probs", {})[m] = s
             with self.store.tx() as c:
                 c.execute("UPDATE missed SET analysis=? WHERE id=?", (json.dumps(cands), mid))
+
+    # ---- learning from your labels (learn.py) -----------------------------------------------------
+    def _collect(self) -> None:
+        """Features of new barks, for the model in use and the one the learned stage was made with."""
+        stage = learn.load(self.store)
+        for m in dict.fromkeys([self.model_id(), stage["base"] if stage else None]):
+            if m in models.FRAME_MODELS and not models.problem(m, self.cfg.detection.model_path):
+                clf, lock = self.models.use(m)
+                learn.collect(self.store, clf, lock, self.cfg.detection.refine, self.stop)
+        with self.store.tx() as c:
+            c.execute("DELETE FROM stage_barks WHERE bark_id NOT IN (SELECT id FROM barks)")
+
+    def keep_features(self) -> None:
+        try:
+            with self._learn_lock:
+                self._collect()
+        except Exception:  # noqa: BLE001 - never in the way of retention
+            log.exception("Keeping features for learning failed")
+
+    def stage(self) -> dict | None:
+        """The stored stage; an uploaded one is judged on today's labels."""
+        s = learn.load(self.store)
+        return learn.judge_here(self.store, s) if s and s.get("source") == "upload" else s
+
+    def _apply(self) -> dict:
+        self._collect()
+        stage = self.stage()
+        info = learn.apply(self.store, stage, self.cfg.learn.max_lost)
+        self.learn_result = {**info, "at": time.time()}
+        log.info("Learned stage applied: %s", info)
+        return info
+
+    def apply_daily(self) -> None:
+        today = time.strftime("%Y-%m-%d")
+        if self.cfg.learn.apply != "daily" or self.store.get_meta("stage_day") == today:
+            return
+        try:
+            with self._learn_lock:
+                if learn.problem(self.stage(), self.cfg.learn.max_lost):
+                    return
+                self._apply()
+            self.store.set_meta("stage_day", today)
+        except Exception:  # noqa: BLE001
+            log.exception("Applying what was learned failed")
+
+    def start_learning(self, task: str) -> bool:
+        """"learn" or "apply" in the background (the first time, many clips are read). False: busy."""
+        if self.learn_busy:
+            return False
+        self.learn_busy, self.learn_error = task, None
+
+        def go():
+            try:
+                with self._learn_lock:
+                    if task == "apply":
+                        self._apply()
+                    else:
+                        self._collect()
+                        model = self.model_id()
+                        if model not in models.FRAME_MODELS:
+                            raise ValueError(t("Learning needs one of the fmn models (Settings → Sound model)"))
+                        learn.train(self.store, model)
+            except ValueError as e:
+                self.learn_error = str(e)
+            except Exception as e:  # noqa: BLE001
+                log.exception("Learning task %s failed", task)
+                self.learn_error = f"{type(e).__name__}: {e}"
+            finally:
+                self.learn_busy = None
+        threading.Thread(target=go, name="learn", daemon=True).start()
+        return True
 
     def _keep_ordinance(self) -> None:
         """Installs from before the generic default (v0.11) ran on the Burnsville rules without saving
@@ -361,6 +437,8 @@ class BarkApp:
                 from . import tuning
                 tuning.prune(self.store, self.cfg.clips.retention_days)
                 models.prune_checks(self.store)
+                self.keep_features()                # first: the audio may be about to be deleted
+                self.apply_daily()
                 enforce_retention(self.store, self.cfg.clips_path, self.cfg.clips.retention_days,
                                   self.cfg.clips.max_disk_mb)
             except Exception:  # noqa: BLE001
@@ -449,9 +527,11 @@ class BarkApp:
             self.identifier.min_labels = self.cfg.identify.min_labels_per_dog
             threading.Thread(target=self.retrain, daemon=True).start()
         if any(k in changed for k in ("clips.retention_days", "clips.max_disk_mb")):
-            threading.Thread(target=lambda: enforce_retention(
-                self.store, self.cfg.clips_path, self.cfg.clips.retention_days,
-                self.cfg.clips.max_disk_mb), daemon=True).start()
+            def tidy():
+                self.keep_features()
+                enforce_retention(self.store, self.cfg.clips_path, self.cfg.clips.retention_days,
+                                  self.cfg.clips.max_disk_mb)
+            threading.Thread(target=tidy, daemon=True).start()
 
     def add_bark_in_clip(self, episode_id: int, offset: float) -> int:
         """Log a bark the Pi missed, at `offset` seconds into the episode's clip. It snaps to the nearest
