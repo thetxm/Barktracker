@@ -353,5 +353,10 @@
  "a bird squawking": "ein kreischender Vogel",
  "dishes": "Geschirr",
  "a fan": "ein Ventilator",
- "traffic": "Verkehr"
+ "traffic": "Verkehr",
+ "Unknown dogs → Not a bark": "Unbekannte Hunde → Kein Bellen",
+ "Marks every bark in this clip without a dog (“Unknown dog” or “Unidentified”) as “Not a bark”. Barks matched to a dog stay as they are.": "Markiert alle Bellen dieses Clips ohne Hund („Unbekannter Hund“ oder „Nicht zugeordnet“) als „Kein Bellen“. Einem Hund zugeordnete Bellen bleiben unverändert.",
+ "Reviewed, next clip": "Geprüft, nächster Clip",
+ "Marks the clip as reviewed and opens the next one. Labels and what the Pi has learned stay as they are.": "Markiert den Clip als geprüft und öffnet den nächsten. Zuordnungen und Gelerntes bleiben unverändert.",
+ "Marked as reviewed": "Als geprüft markiert"
 }

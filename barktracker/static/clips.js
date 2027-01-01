@@ -257,6 +257,7 @@ async function clipDetail(box, id, row) {
     <div class="clipfoot">
       <textarea rows="1" placeholder="${t("Note: mail carrier, squirrel, doorbell…")}" aria-label="${t("Note")}">${esc(tNote(ep.note))}</textarea>
       <button class="btn" data-act="note">${t("Save note")}</button>
+      ${ep.live ? "" : `<button class="btn" data-act="checked" title="${esc(t("Marks the clip as reviewed and opens the next one. Labels and what the Pi has learned stay as they are."))}">${t("Reviewed, next clip")}</button>`}
       ${ep.false_positive ? "" : `<button class="btn danger" data-act="delete">${t("Delete clip")}</button>`}
     </div>`;
   const q = (s) => box.querySelector(s);
@@ -336,6 +337,8 @@ async function clipDetail(box, id, row) {
       if (aud && sel.has(bid)) { aud.currentTime = Math.max(0, b.offset - 0.25); stopAt = b.offset + b.duration + 0.35; aud.play(); }
     }));
   }
+  // Barks without a dog: marked "Unknown dog" by you, or never identified
+  function unnamed() { return ep.barks.filter((b) => b.dog_id == null).map((b) => b.id); }
   function drawLabeler() {
     if (ep.false_positive) { lab.innerHTML = ""; return; }
     const dogs = Object.values(S.dogs);
@@ -349,19 +352,22 @@ async function clipDetail(box, id, row) {
         ${dogs.map((d) => `<button class="chip ${suggest.has(d.id) ? "suggest" : ""}" data-label="${d.id}" style="--c:${d.color}" aria-pressed="${current === d.id}" title="${esc(t("Counts as barking by {name} that you confirmed (also in reports limited to confirmed barks) and teaches the Pi this dog's voice.", { name: d.name }))}"><i></i>${esc(d.name)}${suggest.has(d.id) ? ` <span class="sugg">${t("suggested")}</span>` : ""}</button>`).join("")}
         <button class="chip" data-label="-1" style="--c:${UNKNOWN}" aria-pressed="${current === -1}" title="${t("It's a bark, but you can't tell whose. Not credited to any dog, and the Pi doesn't learn from it.")}"><i></i>${t("Unknown dog")}</button>
         <button class="chip" data-label="0" style="--c:var(--danger)" aria-pressed="${current === 0}" title="${esc(t("Leaves the clip out of stats and reports, and similar sounds are ignored from now on and no longer logged."))}"><i></i>${t("Not a bark")}</button>
+        ${unnamed().length ? `<button class="btn" data-label="unnamed" title="${esc(t("Marks every bark in this clip without a dog (“Unknown dog” or “Unidentified”) as “Not a bark”. Barks matched to a dog stay as they are."))}">${t("Unknown dogs → Not a bark")}</button>` : ""}
         <button class="btn" data-label="clear" title="${esc(t("The barks count as automatically recognized again, “Not a bark” is lifted, and the Pi relearns without these examples."))}">${t("Clear labels")}</button>
         ${sel.size ? `<button class="btn" data-label="whole">${t("Whole clip instead")}</button>` : ""}
       </div>
       ${dogs.length ? "" : `<p class="small muted" style="margin:0"><a href="#/dogs">${t("Add your dogs")}</a> ${t("first, then label clips here to teach the Pi who's who.")}</p>`}`;
     lab.querySelectorAll("[data-label]").forEach((b) => b.addEventListener("click", async () => {
       if (b.dataset.label === "whole") { sel.clear(); drawMarks(); drawLabeler(); return; }
-      const v = b.dataset.label === "clear" ? null : Number(b.dataset.label);
+      const bulk = b.dataset.label === "unnamed", ids = bulk ? unnamed() : [...sel];
+      const v = bulk ? 0 : b.dataset.label === "clear" ? null : Number(b.dataset.label);
       try {
-        const res = sel.size ? await api("/api/barks/label", { method: "POST", body: { bark_ids: [...sel], dog_id: v } })
+        const res = ids.length ? await api("/api/barks/label", { method: "POST", body: { bark_ids: ids, dog_id: v } })
           : await api(`/api/episodes/${id}/label`, { method: "POST", body: { dog_id: v } });
         const who = v === null ? t("Labels cleared") : v === 0 ? t("Marked as not a bark") : v === -1 ? t("Marked as an unknown dog") : t("Labelled as {name}", { name: S.dogs[v]?.name });
         recordLabelStep(res.undo, id, t("{what}, clip at {time}", { what: who, time: fmtTime(ep.start_ts) }));
-        if (v === 0 && !sel.size && S.clipFilters.hideNb) { moveOn(t("Marked as not a bark")); return; }
+        const allNb = bulk ? ep.barks.every((x) => x.dog_id === NOT_BARK || ids.includes(x.id)) : !ids.length;
+        if (v === 0 && allNb && S.clipFilters.hideNb) { moveOn(t("Marked as not a bark")); return; }
         Object.assign(ep, await api(`/api/episodes/${id}?all_kinds=true`)); sel.clear(); drawMarks(); drawLabeler();
         const info = res.identifier || {};
         toast(info.trained ? t("{who}. Retrained on {n} labelled barks.", { who, n: Object.values(info.counts).reduce((a, c) => a + c, 0) }) : `${who}.`);
@@ -373,6 +379,14 @@ async function clipDetail(box, id, row) {
     try {
       const act = b.dataset.act;
       if (act === "note") { await api(`/api/episodes/${id}`, { method: "PATCH", body: { note: q("textarea").value } }); toast(t("Note saved")); }
+      else if (act === "checked") {
+        await api(`/api/episodes/${id}`, { method: "PATCH", body: { reviewed: true } });
+        await refreshRow();
+        if (!box.nextElementSibling && clipFeed && !clipFeed.done) await loadMoreClips();
+        const next = box.nextElementSibling?.dataset?.id;
+        toast(t("Marked as reviewed"));
+        if (next) toggleClip(Number(next), true); else toggleClip(id);
+      }
       else if (act === "delete") {
         if (!confirm(t("Delete this clip and its log entry? This can't be undone."))) return;
         await api(`/api/episodes/${id}`, { method: "DELETE" }); moveOn(t("Clip deleted"));
