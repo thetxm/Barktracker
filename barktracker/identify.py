@@ -15,10 +15,16 @@ from .storage import NOT_BARK, Store
 
 log = logging.getLogger(__name__)
 
+METHODS = ("knn", "strict")     # "identify.method"
+FOLDS = 10                      # strict: parts the clips are split into to set each dog's line
+
 
 class DogIdentifier:
-    def __init__(self, k: int = 7, min_labels: int = 3, min_conf: float = 0.55, min_conf_not_bark: float | None = None):
+    def __init__(self, k: int = 7, min_labels: int = 3, min_conf: float = 0.55, min_conf_not_bark: float | None = None,
+                 method: str = "knn"):
         self.k, self.min_labels, self.min_conf = k, min_labels, min_conf
+        self.method = method
+        self.strict: dict | None = None
         self.min_conf_nb = min_conf if min_conf_not_bark is None else min_conf_not_bark
         self._lock = threading.Lock()
         self.X: np.ndarray | None = None
@@ -31,8 +37,10 @@ class DogIdentifier:
     def ready(self) -> bool:
         return self.X is not None and len(self.classes) >= 1
 
-    def fit(self, X: np.ndarray, y: np.ndarray) -> dict:
+    def fit(self, X: np.ndarray, y: np.ndarray, groups: np.ndarray | None = None) -> dict:
+        """`groups` (the clip of each row) only matters for the strict method."""
         with self._lock:
+            self.strict = None
             if len(X) == 0:
                 self.X = self.y = None
                 self.classes = {}
@@ -45,6 +53,9 @@ class DogIdentifier:
                 return {"trained": False, "reason": f"need {self.min_labels}+ labelled barks per dog",
                         "counts": counts}
             X, y = X[keep], y[keep]
+            if self.method == "strict":
+                g = np.arange(len(y)) if groups is None else np.asarray(groups)[keep]
+                self.strict = _fit_strict(X, y, g)
             self.mu = X.mean(axis=0)
             self.sd = X.std(axis=0) + 1e-3
             self.X = (X - self.mu) / self.sd
@@ -112,6 +123,9 @@ class DogIdentifier:
                     conf *= 0.5  # unlike anything labelled so far
                 need = self.min_conf_nb if best == NOT_BARK else self.min_conf
                 out.append((best if conf >= need else None, round(float(conf), 3)))
+            if self.strict:                  # "Not a bark" stays as matched; which dog is decided here
+                dogs = _strict_dogs(self.strict, np.atleast_2d(feats))
+                out = [o if o[0] == NOT_BARK else d for o, d in zip(out, dogs)]
             return out
 
     def leave_one_out(self, limit: int = 2000) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
@@ -135,10 +149,69 @@ class DogIdentifier:
                     votes[int(self.y[j])] = votes.get(int(self.y[j]), 0.0) + 1.0 / (float(dj) + 1e-3)
                 b = max(votes, key=votes.get)
                 best[i], conf[i] = b, votes[b] / sum(votes.values()) * (0.5 if dd[0] > self.radius else 1.0)
+            if self.strict:
+                self._strict_left_out(S, truth, best, conf)
             return truth, best, conf
+
+    def _strict_left_out(self, S: np.ndarray, truth: np.ndarray, best: np.ndarray, conf: np.ndarray) -> None:
+        """For the strict method: each dog bark judged by what didn't learn from its clip. It never stays
+        unidentified, so its confidence is given as 1."""
+        st = self.strict
+        raw = self.X * self.sd + self.mu
+        row = {int(i): n for n, i in enumerate(st["rows"])}          # row of X -> row among the dog barks
+        for i, s in enumerate(S):
+            if best[i] == NOT_BARK and conf[i] >= self.min_conf_nb:
+                continue
+            n = row.get(int(s))
+            if n is None:                                            # a "Not a bark" example
+                best[i], conf[i] = _strict_dogs(st, raw[s:s + 1])[0][0], 1.0
+                continue
+            f, dog, top = st["fold"][n], st["main"], 0.0
+            for d, m in st["dogs"].items():
+                others = m["inner"][(st["y"] != d) & (st["fold"] != f)]
+                margin = m["inner"][n] - np.nanmax(others) if np.isfinite(others).any() else np.nan
+                if margin > top:
+                    dog, top = d, margin
+            best[i], conf[i] = dog, 1.0
 
     def predict_one(self, feat: np.ndarray) -> tuple[int | None, float]:
         return self.predict(feat[None, :])[0]
+
+
+def _fit_strict(X: np.ndarray, y: np.ndarray, groups: np.ndarray) -> dict | None:
+    """"Strict": a bark goes to the dog with the most labels, unless another dog's own regression scores it
+    higher than it scored any other dog's bark, each judged without its clip. None with fewer than two dogs."""
+    rows = np.flatnonzero(y > 0)
+    X, y, groups = X[rows].astype(np.float64), y[rows], groups[rows]
+    ids, n = np.unique(y, return_counts=True)
+    if len(ids) < 2:
+        return None
+    main = int(ids[np.argmax(n)])
+    of = {g: i % FOLDS for i, g in enumerate(sorted(set(groups.tolist())))}
+    fold = np.array([of[g] for g in groups.tolist()])
+    dogs = {}
+    for d in (int(i) for i in ids if i != main):
+        t = (y == d).astype(int)
+        inner = learn.held_out(X, t, fold.tolist())
+        others = inner[t == 0]
+        if np.isfinite(others).any():
+            dogs[d] = {**learn.fit(X, t), "line": float(np.nanmax(others)), "inner": inner}
+    return {"main": main, "dogs": dogs, "rows": rows, "y": y, "fold": fold}
+
+
+def _strict_dogs(st: dict, feats: np.ndarray) -> list[tuple[int, float]]:
+    """(dog, confidence) per row; the confidence is how far the bark is from the deciding line."""
+    x = feats.astype(np.float64)
+    ids = list(st["dogs"])
+    if not ids:
+        return [(st["main"], 1.0)] * len(x)
+    margin = np.stack([learn.decide(st["dogs"][d], x) - st["dogs"][d]["line"] for d in ids], axis=1)
+    out = []
+    for m in margin:
+        best = int(m.argmax())
+        dog = ids[best] if m[best] > 0 else st["main"]
+        out.append((dog, round(float(1 / (1 + np.exp(-min(30.0, abs(m[best]))))), 3)))
+    return out
 
 
 MIN_DIR_BARKS = 5          # confirmed barks with a clear direction before a dog's direction counts
@@ -185,7 +258,7 @@ def direction_priors(store: Store, ids: list[int]) -> list[dict | None] | None:
 
 def retrain_and_repredict(store: Store, ident: DogIdentifier, use_direction: bool = False) -> dict:
     X, y = store.training_set()
-    info = ident.fit(X, y)
+    info = ident.fit(X, y, store.training_groups())
     ids, F = store.unlabeled_features()
     if ids:
         priors = direction_priors(store, ids) if use_direction else None

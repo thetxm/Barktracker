@@ -42,6 +42,7 @@ clips:
   max_disk_mb: 4000            # and delete oldest clips if they use more than this
 
 identify:
+  method: knn                  # knn (most alike labelled barks) or strict (see docs/MODELS.md)
   enabled: true
   min_labels_per_dog: 3        # labelled barks needed before a dog is matched automatically
   min_confidence: 0.55         # below this a bark stays "Unidentified"

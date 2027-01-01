@@ -1,8 +1,6 @@
 {
  "Learn from my labels": "Aus meinen Labels lernen",
- "A small extra step behind the sound model learns from the clips you labelled which barks were false alarms. It can only mark a logged sound “Not a bark”, never add one, and only in clips you haven't checked. Your labels always win.": "Eine kleine Zusatzstufe hinter dem Klangmodell lernt aus den gelabelten Clips, welche Beller Fehlalarme waren. Sie kann ein protokolliertes Geräusch nur als „Kein Bellen“ markieren, nie eines hinzufügen, und das nur in ungeprüften Clips. Deine Labels haben immer Vorrang.",
  "Labelled so far ({model}): {barks} barks, {non} “Not a bark”, from {days} days.": "Bisher gelabelt ({model}): {barks} Beller, {non} „Kein Bellen“, aus {days} Tagen.",
- "Learning needs one of the fmn models (Settings → Sound model)": "Zum Lernen wird eines der fmn-Modelle benötigt (Einstellungen → Klangmodell)",
  "Uploaded on {date}, for {model}. Judged on your labels.": "Hochgeladen am {date}, für {model}. An deinen Labels geprüft.",
  "Learned on {date} with {model}.": "Gelernt am {date} mit {model}.",
  "In the test on days it hadn't seen, it set aside {removed} of 100 false alarms and lost {lost} of 100 real barks.": "Im Test an Tagen, die nicht zum Lernen dienten, wurden {removed} von 100 Fehlalarmen aussortiert und {lost} von 100 echten Bellern verloren.",
@@ -10,9 +8,6 @@
  "Applying…": "Wird angewendet…",
  "Learning… the first time this can take a few minutes.": "Wird gelernt… beim ersten Mal kann das einige Minuten dauern.",
  "Last applied {when}: {aside} of {judged} new sounds set aside.": "Zuletzt angewendet {when}: {aside} von {judged} neuen Geräuschen aussortiert.",
- "Apply": "Anwenden",
- "Only when I press the button": "Nur auf Knopfdruck",
- "Automatically, at most once a day": "Automatisch, höchstens einmal täglich",
  "Strictness": "Strenge",
  "Lose at most {n} of 100 real barks": "Höchstens {n} von 100 echten Bellern verlieren",
  "Learn now": "Jetzt lernen",
@@ -31,5 +26,16 @@
  "Nothing learned yet": "Noch nichts gelernt",
  "It needs {each} barks and {each} “Not a bark”, from {days} days or more": "Nötig sind {each} Beller und {each} „Kein Bellen“, aus mindestens {days} Tagen",
  "The test wasn't good enough: it catches too few false alarms": "Der Test war nicht gut genug: zu wenige Fehlalarme werden erkannt",
- "Still busy, try again in a moment": "Noch beschäftigt, gleich erneut versuchen"
+ "Still busy, try again in a moment": "Noch beschäftigt, gleich erneut versuchen",
+ "A second check with the fmn10 model learns from the clips you labelled which barks were false alarms. It can only mark a logged sound “Not a bark”, never add one, and only in clips you haven't checked. Your labels always win.": "Eine zweite Prüfung mit dem Modell fmn10 lernt aus den gelabelten Clips, welche Beller Fehlalarme waren. Sie kann ein protokolliertes Geräusch nur als „Kein Bellen“ markieren, nie eines hinzufügen, und das nur in ungeprüften Clips. Deine Labels haben immer Vorrang.",
+ "Apply (several possible)": "Anwenden (mehrere möglich)",
+ "When I press the button": "Auf Knopfdruck",
+ "Once a day": "Einmal täglich",
+ "Directly after each clip": "Direkt nach jedem Clip",
+ "In a quiet spell (10 minutes without barking)": "Bei Leerlauf (10 Minuten ohne Bellen)",
+ "“Directly after each clip” also holds the alert for that clip back until it has been checked.": "„Direkt nach jedem Clip“ hält auch die Benachrichtigung zu diesem Clip zurück, bis er geprüft ist.",
+ "How dogs are told apart": "Wie Hunde unterschieden werden",
+ "Most alike labelled barks (previous)": "Ähnlichste gelabelte Beller (bisher)",
+ "Strict regression": "Regression streng",
+ "Strict regression: a bark goes to the dog with the most labels unless it clearly sounds like another one. It never leaves a bark “Unidentified”, so no unnamed-dog groups are found, and the two sliders and direction don't apply to which dog it is.": "Regression streng: Ein Beller geht an den Hund mit den meisten Labels, außer er klingt eindeutig nach einem anderen. Kein Beller bleibt „Nicht zugeordnet“, daher werden keine Gruppen unbenannter Hunde gefunden, und die beiden Regler sowie die Richtung wirken nicht auf die Wahl des Hundes."
 }

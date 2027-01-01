@@ -966,12 +966,12 @@ def create_app(bark: BarkApp) -> FastAPI:
     # ---- learning from your labels --------------------------------------------
     @app.get("/api/learn")
     def learn_status():
-        stage, model = bark.stage(), bark.model_id()
-        base = stage["base"] if stage else model
+        stage = bark.stage()
+        why = MO.problem(LE.MODEL, cfg.detection.model_path)
         n = store.q1("SELECT COALESCE(SUM(b.label_dog_id != 0),0) barks, COALESCE(SUM(b.label_dog_id = 0),0) non_barks,"
                      " COUNT(DISTINCT date(b.ts,'unixepoch','localtime')) days FROM barks b JOIN stage_barks s"
-                     " ON s.bark_id=b.id AND s.model=? WHERE b.label_dog_id IS NOT NULL", (model,))
-        return {"model": model, "usable": model in MO.FRAME_MODELS, "base": base, "labels": n,
+                     " ON s.bark_id=b.id AND s.model=? WHERE b.label_dog_id IS NOT NULL", (LE.BASE,))
+        return {"model": LE.MODEL, "usable": why is None, "missing": why, "labels": n,
                 "busy": bark.learn_busy, "error": bark.learn_error, "last": bark.learn_result,
                 "stage": LE.public(stage), "problem": LE.problem(stage, cfg.learn.max_lost),
                 "apply": cfg.learn.apply, "max_lost": cfg.learn.max_lost, "set_aside": len(LE.set_aside(store))}
@@ -1005,14 +1005,14 @@ def create_app(bark: BarkApp) -> FastAPI:
         stage = LE.load(store)
         if not stage:
             raise HTTPException(404, t("Nothing learned yet"))
-        name = f"barktracker-learned-{stage['base']}-{datetime.now().strftime('%Y%m%d')}.json"
+        name = f"barktracker-learned-{LE.MODEL}-{datetime.now().strftime('%Y%m%d')}.json"
         return Response(LE.file_bytes(stage), media_type="application/json",
                         headers={"Content-Disposition": f"attachment; filename={name}"})
 
     @app.put("/api/learn/file")
     def learn_upload(data: dict = Body(...)):
         try:
-            LE.upload(store, data, MO.FRAME_MODELS)
+            LE.upload(store, data)
         except ValueError as e:
             raise HTTPException(400, str(e))
         return learn_status()

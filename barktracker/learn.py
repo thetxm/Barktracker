@@ -1,10 +1,10 @@
-"""Learning from your labels: a small extra stage behind an fmn model that sets aside false alarms.
+"""Learning from your labels: a second check behind the live model that sets aside false alarms.
 
-The model stays as it is. For every bark it logged, BarkTracker keeps how strongly the model hears each
-of its 447 classes; a logistic regression learns from the ones you labelled (a dog: bark, "Not a bark":
-not). Applying it can only mark a logged bark "Not a bark", never add one, because it has only ever seen
-sounds the model already took for barking. It is applied when you ask, or at most once a day, and only to
-clips you haven't checked. Your labels always win.
+For every logged bark, fmn10 is run over the sound again and the numbers it computes just before its last
+layer are kept. A logistic regression learns from the barks you labelled (a dog: bark, "Not a bark": not).
+Applying it can only mark a logged bark "Not a bark", never add one, because it has only ever seen sounds
+the live model already took for barking. It runs when you choose (a button, once a day, after each clip,
+in a quiet spell) and only on clips you haven't checked. Your labels always win.
 
 How good it is gets measured on days it didn't learn from. It may only be applied when that test is
 good enough (see `problem`).
@@ -21,16 +21,20 @@ import numpy as np
 
 from . import features as F
 from .audio import read_wav
-from .classifier import window_of
+from .classifier import FrameClassifier, window_of
 from .i18n import t
+from .onnxtap import add_output
 from .storage import NOT_BARK, Store
 
 log = logging.getLogger(__name__)
 
 META = "stage"
-FORMAT = 1
+FORMAT = 2
+MODEL = "fmn10"                     # the model that takes the second look
+BASE = "fmn10-emb"                  # what its features are stored under
+TENSOR = "/m/Transpose_output_0"    # the input of fmn10's last layer
 CLASSES = 447
-SIZE = 2 * CLASSES                  # highest and average log-odds of every class
+SIZE = 2 * 960                      # highest and average of that layer over the frames of a sound
 L2 = 100.0                          # how strongly the regression is held back
 STRICT = (2, 5, 10)                 # "lose at most this many of 100 real barks"
 MIN_EACH = 30                       # barks and non-barks needed before it may be applied...
@@ -46,7 +50,8 @@ def log_odds(p):
 
 
 def features(clf, get, onset: int) -> tuple[float, np.ndarray]:
-    """The score exactly as clf.judge gives it, and what the stage gets to see of the same frames."""
+    """A model's score exactly as clf.judge gives it, and the log-odds of its classes on the same frames.
+    Not what the stage uses; scripts/evaluate.py compares it."""
     p = clf.frames(get(onset - clf.CONTEXT, onset + clf.post))
     a, b = (int(round((clf.CONTEXT / F.SR + s) * F.SR / clf.STEP)) for s in (clf.FROM, clf.TO))
     part = p[a:b + 1]
@@ -54,12 +59,35 @@ def features(clf, get, onset: int) -> tuple[float, np.ndarray]:
     return float(clf._summary(part)[0]), np.concatenate([x.max(axis=0), x.mean(axis=0)])
 
 
-def collect(store: Store, clf, lock, refine: bool = True, stop=None) -> int:
+class Embedder:
+    """fmn10, asked for its inner layer instead of its class scores."""
+    id = BASE
+    CONTEXT, post, STEP = FrameClassifier.CONTEXT, FrameClassifier.post, FrameClassifier.STEP
+    FROM, TO = FrameClassifier.FROM, FrameClassifier.TO
+
+    def __init__(self, path: str | Path):
+        import onnxruntime as ort
+        opt = ort.SessionOptions()
+        opt.intra_op_num_threads = 2
+        opt.add_session_config_entry("session.intra_op.allow_spinning", "0")   # as in FrameClassifier
+        self.sess = ort.InferenceSession(add_output(Path(path).read_bytes(), TENSOR), opt,
+                                         providers=["CPUExecutionProvider"])
+
+    def values(self, get, onset: int) -> np.ndarray:
+        x = np.clip(np.asarray(get(onset - self.CONTEXT, onset + self.post), np.float32), -1.0, 1.0)
+        h = self.sess.run([TENSOR], {"power": FrameClassifier._power(x)})[0][0]
+        a, b = (int(round((self.CONTEXT / F.SR + s) * F.SR / self.STEP)) for s in (self.FROM, self.TO))
+        part = h[a:b + 1]
+        return np.concatenate([part.max(axis=0), part.mean(axis=0)])
+
+
+def collect(store: Store, clf, lock, refine: bool = True, stop=None, episode: int | None = None) -> int:
     """Compute and keep the features of logged barks that don't have them yet, while their audio exists."""
     rows = store.q(
         "SELECT b.id, b.ts, e.id episode, e.clip_path, COALESCE(e.clip_start_ts, e.start_ts) t0 FROM barks b"
         " JOIN episodes e ON e.id=b.episode_id WHERE e.clip_path IS NOT NULL AND e.clip_seconds IS NOT NULL"
         + (" AND e.refined=1" if refine else "") +          # the second pass still moves barks before that
+        (f" AND e.id={int(episode)}" if episode is not None else "") +
         " AND NOT EXISTS (SELECT 1 FROM stage_barks s WHERE s.bark_id=b.id AND s.model=?) ORDER BY e.id", (clf.id,))
     clips: dict[tuple, list[dict]] = {}
     for r in rows:
@@ -76,7 +104,7 @@ def collect(store: Store, clf, lock, refine: bool = True, stop=None) -> int:
             found = []
             with lock:
                 for b in barks:
-                    v = features(clf, get, int((b["ts"] - b["t0"]) * F.SR))[1]
+                    v = clf.values(get, int((b["ts"] - b["t0"]) * F.SR))
                     found.append((b["id"], clf.id, v.astype(np.float16).tobytes()))
             with store.tx() as c:
                 c.executemany("INSERT OR IGNORE INTO stage_barks(bark_id, model, feats) VALUES (?,?,?)", found)
@@ -90,7 +118,7 @@ def _matrix(rows: list[dict]) -> np.ndarray:
     return np.stack([np.frombuffer(r["feats"], np.float16) for r in rows]).astype(np.float64)
 
 
-def labelled(store: Store, model: str) -> tuple[np.ndarray, np.ndarray, list[str]]:
+def labelled(store: Store, model: str = BASE) -> tuple[np.ndarray, np.ndarray, list[str]]:
     """(features, 1 = bark / 0 = not, day) of every bark you labelled."""
     rows = store.q("SELECT s.feats, b.label_dog_id l, b.ts FROM barks b JOIN stage_barks s ON s.bark_id=b.id"
                    " WHERE s.model=? AND b.label_dog_id IS NOT NULL", (model,))
@@ -170,16 +198,17 @@ def counts(y: np.ndarray, days: list[str]) -> dict:
 # ---- the stored stage ------------------------------------------------------------------------------
 
 def load(store: Store) -> dict | None:
-    return store.get_meta(META)
+    stage = store.get_meta(META)
+    return stage if stage and stage.get("format") == FORMAT else None      # older ones: learn again
 
 
 def save(store: Store, stage: dict | None) -> None:
     store.set_meta(META, stage)
 
 
-def train(store: Store, model: str) -> dict:
+def train(store: Store) -> dict:
     """Learn from the labelled barks, test on days left out, and keep the result."""
-    x, y, days = labelled(store, model)
+    x, y, days = labelled(store)
     n = counts(y, days)
     if n["barks"] < 10 or n["non_barks"] < 10 or n["days"] < 2:
         raise ValueError(t("Not enough to learn from yet: at least 10 barks and 10 “Not a bark” from 2 days"))
@@ -187,16 +216,16 @@ def train(store: Store, model: str) -> dict:
     if not tested:
         raise ValueError(t("Barks and “Not a bark” from more days are needed to test it"))
     stage = {k: [float(v) for v in a] for k, a in fit(x, y).items()}
-    stage.update(format=FORMAT, base=model, created=time.time(), counts=n, results=tested, source="learned")
+    stage.update(format=FORMAT, base=BASE, created=time.time(), counts=n, results=tested, source="learned")
     save(store, stage)
     return stage
 
 
-def upload(store: Store, data: dict, models: tuple[str, ...]) -> dict:
+def upload(store: Store, data: dict) -> dict:
     """Take a downloaded stage. Its own test result isn't believed: it is judged on your labels."""
     bad = ValueError(t("That isn't a file downloaded from “Learn from my labels”"))
     try:
-        if data["format"] != FORMAT or data["base"] not in models:
+        if data["format"] != FORMAT or data["base"] != BASE:
             raise bad
         arrays = {k: np.array(data[k], dtype=np.float64) for k in ("mean", "sd", "w")}
     except (KeyError, TypeError, ValueError):
@@ -241,13 +270,14 @@ _OPEN = ("SELECT b.id, b.episode_id, s.feats FROM barks b JOIN episodes e ON e.i
          " AND NOT EXISTS (SELECT 1 FROM barks o WHERE o.episode_id=e.id AND o.label_dog_id IS NOT NULL)")
 
 
-def apply(store: Store, stage: dict, max_lost: int) -> dict:
-    """Judge every unchecked bark once. What was judged stays so, whatever is learned later."""
+def apply(store: Store, stage: dict, max_lost: int, episode: int | None = None) -> dict:
+    """Judge every unchecked bark once (or only one clip's). What was judged stays so, whatever is
+    learned later."""
     why = problem(stage, max_lost)
     if why:
         raise ValueError(why)
     line = stage["results"][str(max_lost)]["line"]
-    rows = store.q(_OPEN, (stage["base"],))
+    rows = store.q(_OPEN + (f" AND e.id={int(episode)}" if episode is not None else ""), (stage["base"],))
     aside = 0
     if rows:
         p = _chance(decide(stage, _matrix(rows)))

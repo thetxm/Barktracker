@@ -47,7 +47,8 @@ class DetectionConfig:
 
 @dataclass
 class LearnConfig:
-    apply: str = "manual"                # the stage learned from your labels: "manual" or "daily"
+    apply: str = "manual"                # when the stage learned from your labels is applied, any of:
+                                         # manual, daily, clip (after each clip), idle (comma-separated)
     max_lost: int = 5                    # ...set strictly enough to lose at most 2, 5 or 10 of 100 barks
 
 
@@ -68,6 +69,7 @@ class IdentifyConfig:
     min_confidence: float = 0.55
     min_confidence_not_bark: float = 0.55   # how sure a match must be before a sound is set to "Not a bark" by itself
     use_direction: bool = True           # also weigh where a bark came from (when direction is on)
+    method: str = "knn"                  # knn (most alike labelled barks) | strict (see identify.py)
 
 
 @dataclass

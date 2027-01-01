@@ -24,11 +24,13 @@ from .storage import Store
 log = logging.getLogger(__name__)
 
 MAX_SECOND_WAITING = 50        # captures from the second model kept waiting for your review
+IDLE_SECONDS = 600             # this long without barking counts as a quiet spell (learn.py "idle")
 
 
 class BarkApp:
     def __init__(self, cfg: Config, source=None, start_detector: bool = True):
         self.cfg = cfg
+        self._started = time.time()
         cfg.clips_path.mkdir(parents=True, exist_ok=True)
         restored = backup_mod.apply_pending_restore(cfg)          # a restore staged before the restart
         self.store = Store(cfg.db_path)
@@ -53,12 +55,17 @@ class BarkApp:
         self.learn_busy: str | None = None       # what "Learn from my labels" is doing right now
         self.learn_error: str | None = None
         self.learn_result: dict | None = None    # of the last "apply"
+        self._embedder: learn.Embedder | None = None
+        self._embed_lock = threading.Lock()
+        self._held: dict[int, dict] = {}         # clips whose alert waits for the second look
+        self._idle_for: float | None = None      # the quiet spell already dealt with
         self.restart_pending = False
         self.recover()
         from . import clockfix
         clockfix.mark_boot(self.store)           # where this boot's records begin, for a clock fix
         ic = cfg.identify
-        self.identifier = DogIdentifier(ic.k, ic.min_labels_per_dog, ic.min_confidence, ic.min_confidence_not_bark) if ic.enabled else None
+        self.identifier = DogIdentifier(ic.k, ic.min_labels_per_dog, ic.min_confidence, ic.min_confidence_not_bark,
+                                        ic.method) if ic.enabled else None
         if self.identifier:
             retrain_and_repredict(self.store, self.identifier, self._use_direction())
         self.source = source
@@ -90,6 +97,7 @@ class BarkApp:
             self._spawn(self._maintenance_loop, "maintenance")
             self._spawn(self._backup_loop, "backup")
             self._spawn(self._alert_loop, "alerts")
+            self._spawn(self._idle_loop, "learn-idle")
             self.array.start()
 
     # ---- which sound model listens ------------------------------------------------------------
@@ -193,13 +201,19 @@ class BarkApp:
                 c.execute("UPDATE missed SET analysis=? WHERE id=?", (json.dumps(cands), mid))
 
     # ---- learning from your labels (learn.py) -----------------------------------------------------
-    def _collect(self) -> None:
-        """Features of new barks, for the model in use and the one the learned stage was made with."""
-        stage = learn.load(self.store)
-        for m in dict.fromkeys([self.model_id(), stage["base"] if stage else None]):
-            if m in models.FRAME_MODELS and not models.problem(m, self.cfg.detection.model_path):
-                clf, lock = self.models.use(m)
-                learn.collect(self.store, clf, lock, self.cfg.detection.refine, self.stop)
+    def embedder(self) -> learn.Embedder | None:
+        """fmn10 for the second look, loaded when first needed; None when it can't run here."""
+        if models.problem(learn.MODEL, self.cfg.detection.model_path):
+            return None
+        if self._embedder is None:
+            self._embedder = learn.Embedder(models.path_for(learn.MODEL, self.cfg.detection.model_path))
+        return self._embedder
+
+    def _collect(self, episode: int | None = None) -> None:
+        """Features of barks that don't have them yet."""
+        clf = self.embedder()
+        if clf:
+            learn.collect(self.store, clf, self._embed_lock, self.cfg.detection.refine, self.stop, episode)
         with self.store.tx() as c:
             c.execute("DELETE FROM stage_barks WHERE bark_id NOT IN (SELECT id FROM barks)")
 
@@ -215,26 +229,61 @@ class BarkApp:
         s = learn.load(self.store)
         return learn.judge_here(self.store, s) if s and s.get("source") == "upload" else s
 
-    def _apply(self) -> dict:
-        self._collect()
-        stage = self.stage()
-        info = learn.apply(self.store, stage, self.cfg.learn.max_lost)
-        self.learn_result = {**info, "at": time.time()}
-        log.info("Learned stage applied: %s", info)
+    def _apply(self, episode: int | None = None) -> dict:
+        self._collect(episode)
+        info = learn.apply(self.store, self.stage(), self.cfg.learn.max_lost, episode)
+        if info["judged"] or episode is None:
+            self.learn_result = {**info, "at": time.time()}
+            log.info("Learned stage applied: %s", info)
         return info
+
+    def applies(self, when: str) -> bool:
+        """Is this one of the moments chosen in Settings (manual, daily, clip, idle)?"""
+        return when in self.cfg.learn.apply.split(",")
+
+    def _apply_auto(self, episode: int | None = None) -> bool:
+        """Apply without being asked. False: not possible (yet)."""
+        try:
+            with self._learn_lock:
+                if self.embedder() is None or learn.problem(self.stage(), self.cfg.learn.max_lost):
+                    return False
+                self._apply(episode)
+            return True
+        except Exception:  # noqa: BLE001
+            log.exception("Applying what was learned failed")
+            return False
 
     def apply_daily(self) -> None:
         today = time.strftime("%Y-%m-%d")
-        if self.cfg.learn.apply != "daily" or self.store.get_meta("stage_day") == today:
-            return
-        try:
-            with self._learn_lock:
-                if learn.problem(self.stage(), self.cfg.learn.max_lost):
-                    return
-                self._apply()
+        if self.applies("daily") and self.store.get_meta("stage_day") != today and self._apply_auto():
             self.store.set_meta("stage_day", today)
-        except Exception:  # noqa: BLE001
-            log.exception("Applying what was learned failed")
+
+    def apply_idle(self) -> None:
+        """Once in every quiet spell of IDLE_SECONDS without barking."""
+        det = self.detector
+        if not self.applies("idle") or det is None or det.ep is not None:
+            return
+        last = det.last_bark_wall
+        if time.time() - max(last, self._started) < IDLE_SECONDS or self._idle_for == last:
+            return
+        if self.refine_q.empty() and self._apply_auto():
+            self._idle_for = last
+
+    def _idle_loop(self):
+        while not self.stop.wait(30):
+            self.apply_idle()
+
+    def second_look(self, episode: int) -> None:
+        """"Direct after each clip": judge this clip's barks, then send the alert that was held back
+        (none if nothing of the clip is left)."""
+        if self.applies("clip"):
+            self._apply_auto(episode)
+        info = self._held.pop(episode, None)
+        if info is not None:
+            left = self.store.q1("SELECT COUNT(*) n FROM barks WHERE episode_id=?"
+                                 " AND COALESCE(label_dog_id, pred_dog_id, -1) != 0", (episode,))
+            if left["n"]:
+                self.notify(info)
 
     def start_learning(self, task: str) -> bool:
         """"learn" or "apply" in the background (the first time, many clips are read). False: busy."""
@@ -244,15 +293,15 @@ class BarkApp:
 
         def go():
             try:
+                why = models.problem(learn.MODEL, self.cfg.detection.model_path)
+                if why:
+                    raise ValueError(why)
                 with self._learn_lock:
                     if task == "apply":
                         self._apply()
                     else:
                         self._collect()
-                        model = self.model_id()
-                        if model not in models.FRAME_MODELS:
-                            raise ValueError(t("Learning needs one of the fmn models (Settings → Sound model)"))
-                        learn.train(self.store, model)
+                        learn.train(self.store)
             except ValueError as e:
                 self.learn_error = str(e)
             except Exception as e:  # noqa: BLE001
@@ -292,9 +341,18 @@ class BarkApp:
                 self.stop.wait(10)
 
     def episode_closed(self, info: dict) -> None:
+        later = self.applies("clip") and learn.load(self.store) is not None
         if self.cfg.detection.refine:
-            self.refine_q.put((0, info["id"]))
-        self.notify(info)
+            if later:
+                self._held[info["id"]] = info       # the alert waits for the second look
+            self.refine_q.put((0, info["id"]))      # ...which follows the second pass
+            if not later:
+                self.notify(info)
+        elif later:
+            self._held[info["id"]] = info
+            threading.Thread(target=self.second_look, args=(info["id"],), name="second-look", daemon=True).start()
+        else:
+            self.notify(info)
 
     def queue_unrefined(self, limit: int = 2000) -> int:
         from .refine import REFINE_VERSION
@@ -314,7 +372,7 @@ class BarkApp:
         clf = None
         while not self.stop.is_set():
             try:
-                _, eid = self.refine_q.get(timeout=1)
+                priority, eid = self.refine_q.get(timeout=1)
             except queue.Empty:
                 continue
             try:
@@ -325,6 +383,8 @@ class BarkApp:
                 log.info("Refined episode %d: %s", eid, info)
             except Exception:  # noqa: BLE001
                 log.exception("Refining episode %d failed", eid)
+            if priority == 0:                   # a clip that just ended (not the catch-up)
+                self.second_look(eid)
             self.stop.wait(0.2)   # stay gentle on the Pi while catching up
 
     # ---- "I hear barking" captures ------------------------------------------------------------
@@ -525,6 +585,7 @@ class BarkApp:
             self.identifier.min_conf = self.cfg.identify.min_confidence
             self.identifier.min_conf_nb = self.cfg.identify.min_confidence_not_bark
             self.identifier.min_labels = self.cfg.identify.min_labels_per_dog
+            self.identifier.method = self.cfg.identify.method
             threading.Thread(target=self.retrain, daemon=True).start()
         if any(k in changed for k in ("clips.retention_days", "clips.max_disk_mb")):
             def tidy():

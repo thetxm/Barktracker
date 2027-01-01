@@ -53,6 +53,7 @@ SPECS = {s.key: s for s in [
     Spec("identify.min_confidence_not_bark", "float", 0.3, 0.95),
     Spec("identify.min_labels_per_dog", "int", 1, 100),
     Spec("identify.use_direction", "bool"),
+    Spec("identify.method", "method"),
     Spec("learn.apply", "schedule"),
     Spec("learn.max_lost", "int", 2, 10),
     Spec("audio.device", "device"),
@@ -111,7 +112,13 @@ def coerce(key: str, value):
             raise ValueError(t("There's no sound model called {name}", name=v) if v else t("There's no sound model called that"))
         return v
     if s.kind == "schedule":
-        if value not in ("manual", "daily"):
+        got = value.split(",") if isinstance(value, str) else list(value or [])
+        got = [str(v).strip() for v in got if str(v).strip()]
+        if any(v not in ("manual", "daily", "clip", "idle") for v in got):
+            raise ValueError(t("{key} can't be changed here", key=key))
+        return ",".join(v for v in ("manual", "daily", "clip", "idle") if v in got)
+    if s.kind == "method":
+        if value not in ("knn", "strict"):
             raise ValueError(t("{key} can't be changed here", key=key))
         return value
     if s.kind == "device":

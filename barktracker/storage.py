@@ -334,13 +334,20 @@ class Store:
     def training_set(self) -> tuple[np.ndarray, np.ndarray]:
         rows = self.conn.execute(
             "SELECT features, label_dog_id FROM barks WHERE label_dog_id IS NOT NULL AND label_dog_id != -1"
-            " AND features IS NOT NULL"
+            " AND features IS NOT NULL ORDER BY id"
         ).fetchall()
         if not rows:
             return np.zeros((0, 0), np.float32), np.zeros(0, np.int64)
         X = np.stack([np.frombuffer(r[0], dtype=np.float32) for r in rows])
         y = np.array([r[1] for r in rows], dtype=np.int64)
         return X, y
+
+    def training_groups(self) -> np.ndarray:
+        """The clip of each row of training_set, in the same order."""
+        rows = self.conn.execute(
+            "SELECT episode_id FROM barks WHERE label_dog_id IS NOT NULL AND label_dog_id != -1"
+            " AND features IS NOT NULL ORDER BY id").fetchall()
+        return np.array([r[0] for r in rows], dtype=np.int64)
 
     def unlabeled_features(self) -> tuple[list[int], np.ndarray]:
         rows = self.conn.execute(

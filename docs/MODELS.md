@@ -157,22 +157,32 @@ even for silence); mn04 and CED-tiny were only a little better than YAMNet (58 t
 
 ## Learning from your labels (`learn.py`)
 
-A logistic regression on what an fmn model hears (highest and average log-odds of its 447 classes, over the
-frames that give the score) learns from the clips you labelled which logged barks were false alarms.
+For every logged bark fmn10 is run over the sound again, and the numbers it computes just before its last
+layer are kept (highest and average over the frames of the sound; `onnxtap.py` makes that tensor an output
+in memory, so the model file stays as it is). A logistic regression learns from the clips you labelled which
+logged barks were false alarms. It works behind whichever model is listening.
 
 - **Veto only.** It marks a logged bark "Not a bark" (`pred_dog_id = 0`) and never adds one: it has only seen
-  sounds the model already took for barking. Your labels always win; labelling a bark releases it for good.
-- **Applied by hand or at most once a day**, never live or after a clip, and only to unchecked clips. Each
-  bark is judged once, so learning again doesn't rewrite the past. "Take back" restores everything.
+  sounds the live model already took for barking. Your labels always win; labelling a bark releases it for good.
+- **When** (`learn.apply`, several possible): `manual` (the button), `daily`, `clip` (after the clip's second
+  pass; the clip's alert waits for it and is dropped if nothing is left), `idle` (10 minutes without barking).
+  Only unchecked clips, each bark is judged once, "Take back" restores everything.
 - **Gate.** Tested by leaving whole days out. Applying needs 30 barks and 30 non-barks from 5 days, and at
   least 25% of the false alarms caught at the chosen strictness (2, 5 or 10% of real barks lost).
-- **Data.** Features are kept in `stage_barks` (1.8 KB per bark), computed hourly and before old audio is
+- **Data.** Features are kept in `stage_barks` (3.8 KB per bark), computed hourly and before old audio is
   deleted. The learned stage is in the database (meta `stage`), so backups have it. Download and upload
   use a JSON file of weights; an uploaded one is judged on the labels of the BarkTracker it lands on.
 
-No new model files, no new dependencies. Tried on one yard (4 days, 560 barks, 160 non-barks): on days left
-out it caught 18, 29 and 44% of the false alarms while losing 2, 5 and 10% of the barks. With single clips
-left out it did far better, so more days of labels should help.
+Needs `models/fmn10.onnx` and ONNX Runtime, no new dependencies. Tried on one yard (4 days, 540 barks, 161
+non-barks): on days left out it caught 50, 64 and 74% of the false alarms while losing 2, 5 and 10% of the
+barks. An earlier version on the class scores of fmn06 caught 16 to 46%.
+
+## Telling dogs apart: "strict" (`identify.py`)
+
+`identify.method: strict` is for a yard where one dog has most of the labels. A bark goes to that dog unless
+another dog's own logistic regression (on the same voice features) scores it higher than it scored any other
+dog's labelled bark, each judged without its clip. "Not a bark" is still decided by the nearest labelled
+barks. It never leaves a bark unidentified, so barks of a dog you haven't named go to a named one.
 
 ## Known limits
 

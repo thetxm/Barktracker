@@ -106,6 +106,10 @@ function drawMic(st) {
     ${fieldCheck("detection.suppress_learned_false_positives", t("Drop sounds that match clips marked “Not a bark”"), v["detection.suppress_learned_false_positives"])}
     <h3>${t("Telling dogs apart")}</h3>
     <div class="grid3">
+      <label>${t("How dogs are told apart")}<select name="identify.method">
+        <option value="knn" ${v["identify.method"] !== "strict" ? "selected" : ""}>${t("Most alike labelled barks (previous)")}</option>
+        <option value="strict" ${v["identify.method"] === "strict" ? "selected" : ""}>${t("Strict regression")}</option></select>
+        <span class="help">${t("Strict regression: a bark goes to the dog with the most labels unless it clearly sounds like another one. It never leaves a bark “Unidentified”, so no unnamed-dog groups are found, and the two sliders and direction don't apply to which dog it is.")}</span></label>
       ${fieldNum("identify.min_labels_per_dog", t("Labelled barks before matching a dog"), v["identify.min_labels_per_dog"], { unit: t("barks"), min: 1, max: 100 })}
       <label>${t("How sure a match must be")} <span class="unit"><input type="range" name="identify.min_confidence" min="0.3" max="0.95" step="0.05" value="${v["identify.min_confidence"]}" oninput="this.nextElementSibling.textContent=Math.round(this.value*100)+'%'"><output>${Math.round(v["identify.min_confidence"] * 100)}%</output></span><span class="help">${t("Less sure matches stay “Unidentified”.")}</span></label>
       <label>${t("How sure “Not a bark” must be")} <span class="unit"><input type="range" name="identify.min_confidence_not_bark" min="0.3" max="0.95" step="0.05" value="${v["identify.min_confidence_not_bark"]}" oninput="this.nextElementSibling.textContent=Math.round(this.value*100)+'%'"><output>${Math.round(v["identify.min_confidence_not_bark"] * 100)}%</output></span><span class="help">${t("Sounds that look like your “Not a bark” examples are only set to it automatically above this. Higher keeps more doubtful sounds as barking.")}</span></label>
