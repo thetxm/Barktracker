@@ -271,10 +271,11 @@ async function clipDetail(box, id, row) {
   };
   q("#addBark")?.addEventListener("click", () => setAdding(!adding));
   q("#checkedBtn")?.addEventListener("click", async (ev) => {
+    const btn = ev.currentTarget;               // null once we've awaited
     try {
       const r = await api(`/api/episodes/${id}/checked`, { method: "POST", body: { checked: !ep.checked } });
-      ep.checked = r.checked; ev.currentTarget.setAttribute("aria-pressed", String(r.checked));
-      ev.currentTarget.textContent = r.checked ? t("✓ Nothing missed") : t("Nothing missed");
+      ep.checked = r.checked; btn.setAttribute("aria-pressed", String(r.checked));
+      btn.textContent = r.checked ? t("✓ Nothing missed") : t("Nothing missed");
       toast(r.checked ? t("Marked as completely checked") : t("Check taken back"));
     } catch (e) { toast(e.message); }
   });
